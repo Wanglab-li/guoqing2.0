@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8" />
+  <title>季度值班安排查询系统</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    body {
+      font-family: '微软雅黑', sans-serif;
+      margin: 20px;
+      background-color: #f0f2f5;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 20px;
+      align-items: center;
+    }
+
+    input,
+    select,
+    button {
+      padding: 8px 12px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+
+    button {
+      background: #4a90e2;
+      color: #fff;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    button:hover {
+      background: #3a7bc8;
+    }
+
+    .quarter-container {
+      display: flex;
+      flex-direction: column;
+      gap: 40px; /* 增加每个月份间距 */
+    }
+
+    .month-section {
+      break-inside: avoid;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      table-layout: fixed;
+    }
+
+    /* 第一列（工作人员）宽度加大 */
+    th:first-child,
+    td:first-child {
+      width: 80px;
+      min-width: 80px;
+    }
+
+    th,
+    td {
+      border: 1px solid #ddd;
+      padding: 4px 6px;
+      text-align: center;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    th {
+      background: #f5f5f5;
+    }
+
+    .值1 {
+      color: #ff5722;
+    }
+
+    .值2 {
+      color: #ff9800;
+    }
+
+    .副 {
+      color: #2196f3;
+    }
+
+    .休 {
+      color: #4caf50;
+    }
+
+    .weekend {
+      background: #fffacd;
+    }
+
+    h2,
+    h3 {
+      margin: 0 0 10px;
+    }
+
+    #说明区域 {
+      margin-top: 20px;
+      font-size: 12px;
+      color: #555;
+      line-height: 1.5;
+    }
+
+    @media print {
+      .controls {
+        display: none;
+      }
+
+      body {
+        background: #fff;
+        margin: 0;
+      }
+
+      .container {
+        box-shadow: none;
+        padding: 10px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h2>季度值班安排表</h2>
+    <div class="controls">
+      <label>年份：
+        <input type="number" id="yearPicker" value="2025" min="2025" max="2030" />
+      </label>
+      <label>季度：
+        <select id="quarterPicker">
+          <option value="1">第一季度（1-3月）</option>
+          <option value="2">第二季度（4-6月）</option>
+          <option value="3">第三季度（7-9月）</option>
+          <option value="4">第四季度（10-12月）</option>
+        </select>
+      </label>
+      <button onclick="生成表格()">生成表格</button>
+      <button onclick="导出为PDF()">导出 PDF</button>
+      <button onclick="导出为Excel()">导出 Excel</button>
+    </div>
+    <div id="排班区域" class="quarter-container"></div>
+    <div id="说明区域">
+      说明：值1：看守所，值2：执法中心。<br />
+      看守所值班第二天下午半天补休，不得提前离岗，执法中心值班第二天交接班后方可离岗。
+    </div>
+  </div>
+
+  <!-- 引入导出所需库 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+
+  <script>
+    const 值班类型 = ['值1', '副', '休', '值2', '休'];
+    const 人员偏移 = { 童: 4, 李: 3, 陆: 2, 潘: 1, 陈: 0 };
+    const 基准天数差 = 120;
+
+    function 计算天数差(startDateStr, endDateStr) {
+      const start = new Date(startDateStr);
+      const end = new Date(endDateStr);
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) return 0;
+      return Math.floor((end - start) / (1000 * 60 * 60 * 24));
+    }
+
+    function 是周末(date) {
+      return date.getDay() === 6 || date.getDay() === 0;
+    }
+
+    function 获取天数(year, month) {
+      return new Date(year, month, 0).getDate();
+    }
+
+    function 生成表格() {
+      const year = +document.getElementById("yearPicker").value;
+      const quarter = +document.getElementById("quarterPicker").value;
+      const 排班区域 = document.getElementById("排班区域");
+      排班区域.innerHTML = '';
+
+      const startMonth = (quarter - 1) * 3 + 1;
+      for (let m = 0; m < 3; m++) {
+        const currentMonth = startMonth + m;
+        if (currentMonth > 12) break;
+
+        const days = 获取天数(year, currentMonth);
+        const monthName = `${year}年${currentMonth}月`;
+        const monthDiv = document.createElement('div');
+        monthDiv.className = 'month-section';
+        monthDiv.innerHTML = `<h3>${monthName}</h3>`;
+
+        const table = document.createElement('table');
+        let thead = '<thead><tr><th>工作人员</th>';
+        for (let d = 1; d <= days; d++) {
+          const dateStr = `${year}-${String(currentMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          const isWeekend = 是周末(new Date(dateStr));
+          thead += `<th class="${isWeekend ? 'weekend' : ''}">${d}</th>`;
+        }
+        thead += '</tr></thead>';
+
+        let tbody = '<tbody>';
+        for (const 人员 of Object.keys(人员偏移)) {
+          tbody += `<tr><td>${人员}</td>`;
+          for (let d = 1; d <= days; d++) {
+            const dateStr = `${year}-${String(currentMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const 天数差 = 计算天数差('2025-01-01', dateStr);
+            const 实际偏移 = (人员偏移[人员] + 基准天数差) % 5;
+            const 类型索引 = (实际偏移 + 天数差) % 5;
+            const safeIndex = (类型索引 + 5) % 5;
+            const 当前类型 = 值班类型[safeIndex];
+            tbody += `<td class="${当前类型.replace(/\s/g, '')}">${当前类型}</td>`;
+          }
+          tbody += '</tr>';
+        }
+        tbody += '</tbody>';
+        table.innerHTML = thead + tbody;
+        monthDiv.appendChild(table);
+        排班区域.appendChild(monthDiv);
+      }
+    }
+
+    async function 导出为PDF() {
+      const { jsPDF } = window.jspdf;
+      const year = document.getElementById("yearPicker").value;
+      const quarter = document.getElementById("quarterPicker").value;
+
+      const exportContainer = document.createElement("div");
+      const 排班区域 = document.getElementById("排班区域").cloneNode(true);
+      const 说明区域 = document.getElementById("说明区域").cloneNode(true);
+
+      exportContainer.style.background = "#fff";
+      exportContainer.style.padding = "10px";
+      exportContainer.style.width = "1200px";
+      exportContainer.style.fontFamily = "'微软雅黑', sans-serif";
+      exportContainer.style.color = "#000";
+
+      排班区域.querySelectorAll(".month-section").forEach(div => {
+        div.style.marginBottom = "40px";
+      });
+
+      exportContainer.appendChild(排班区域);
+      exportContainer.appendChild(说明区域);
+
+      document.body.appendChild(exportContainer);
+
+      const canvas = await html2canvas(exportContainer, {
+        scale: 2,
+        useCORS: true,
+        logging: false,
+      });
+
+      document.body.removeChild(exportContainer);
+
+      const pdf = new jsPDF('l', 'mm', 'a4');
+      const imgData = canvas.toDataURL('image/png');
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const imgWidth = pdfWidth - 20;
+      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+      pdf.addImage(imgData, 'PNG', 10, 10, imgWidth, imgHeight);
+      pdf.save(`${year}年第${quarter}季度值班安排表.pdf`);
+    }
+
+    function 导出为Excel() {
+      const year = document.getElementById("yearPicker").value;
+      const quarter = document.getElementById("quarterPicker").value;
+      const startMonth = (quarter - 1) * 3 + 1;
+
+      const wb = XLSX.utils.book_new();
+
+      for (let m = 0; m < 3; m++) {
+        const currentMonth = startMonth + m;
+        if (currentMonth > 12) break;
+
+        const days = 获取天数(year, currentMonth);
+        const monthName = `${year}年${currentMonth}月`;
+
+        const data = [];
+        const header = ['工作人员'];
+        for (let d = 1; d <= days; d++) {
+          const dateStr = `${year}-${String(currentMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          const isWeekend = 是周末(new Date(dateStr));
+          header.push(isWeekend ? `${d}日(周末)` : `${d}日`);
+        }
+        data.push(header);
+
+        for (const 人员 of Object.keys(人员偏移)) {
+          const row = [人员];
+          for (let d = 1; d <= days; d++) {
+            const dateStr = `${year}-${String(currentMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const 天数差 = 计算天数差('2025-01-01', dateStr);
+            const 实际偏移 = (人员偏移[人员] + 基准天数差) % 5;
+            const 类型索引 = (实际偏移 + 天数差) % 5;
+            const safeIndex = (类型索引 + 5) % 5;
+            const 当前类型 = 值班类型[safeIndex];
+            row.push(当前类型);
+          }
+          data.push(row);
+        }
+
+        // 添加说明行
+        data.push([]);
+        data.push(["说明：值1：看守所，值2：执法中心。"]);
+        data.push(["看守所值班第二天下午半天补休，不得提前离岗，执法中心值班第二天交接班后方可离岗。"]);
+
+        const ws = XLSX.utils.aoa_to_sheet(data);
+        ws['!cols'] = [{ width: 12 }, ...Array(days).fill({ width: 6 })];
+        XLSX.utils.book_append_sheet(wb, ws, monthName);
+      }
+
+      XLSX.writeFile(wb, `${year}年第${quarter}季度值班安排表.xlsx`);
+    }
+
+    window.onload = 生成表格;
+  </script>
+</body>
+
+</html>
